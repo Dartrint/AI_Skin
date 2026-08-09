@@ -6,7 +6,7 @@ The current app uses:
 
 - Gradio for the web interface.
 - Groq Whisper for patient voice transcription.
-- Groq vision model for image-based skin guidance.
+- Google Gemini for image-based skin guidance.
 - Deepgram text-to-speech for the doctor audio response.
 - `uv` for Python version, virtual environment, dependency, and lockfile management.
 
@@ -18,8 +18,8 @@ Important: this project provides general informational guidance only. It is not 
 ai-skin-specialist/
 |-- main.py                     # Gradio application entry point
 |-- voice_of_the_patient.py     # Microphone recording helper and Groq transcription
-|-- brain_of_the_doctor_groq.py # Groq vision/text response generation used by main.py
-|-- brain_of_the_doctor.py      # Alternative MiniMax/Anthropic-compatible implementation
+|-- brain_of_the_doctor.py      # Gemini image/text response generation used by main.py
+|-- brain_of_the_doctor_groq.py # Legacy Groq vision implementation
 |-- voice_of_the_doctor.py      # Deepgram text-to-speech audio generation
 |-- free_text_to_speech.py      # Additional text-to-speech experiment/helper
 |-- sample.env                  # Environment variable template
@@ -35,7 +35,7 @@ ai-skin-specialist/
 - `uv` package manager.
 - FFmpeg for audio conversion/playback support used by `pydub` and media tooling.
 - PortAudio for microphone/audio support used by `pyaudio` and `speech_recognition`.
-- API keys for Groq and Deepgram.
+- API keys for Groq, Gemini, and Deepgram.
 
 ## Install System Dependencies
 
@@ -193,21 +193,18 @@ Then fill in the values:
 ```bash
 GROQ_API_KEY=your_groq_api_key_here
 DEEPGRAM_API_KEY=your_deepgram_api_key_here
+GEMINI_API_KEY=your_gemini_api_key_here
 
 # Optional model overrides
 WHISPER_MODEL=whisper-large-v3
-GROQ_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
+GEMINI_MODEL=gemini-3.5-flash-lite
 DEEPGRAM_TTS_MODEL=aura-2-thalia-en
-
-# Optional only if using brain_of_the_doctor.py instead of brain_of_the_doctor_groq.py
-MINIMAX_API_KEY=your_minimax_api_key_here
-MINIMAX_BASE_URL=https://api.minimax.io/anthropic
-MINIMAX_MODEL=MiniMax-M3
 ```
 
 Required for the default `main.py` flow:
 
-- `GROQ_API_KEY` for audio transcription and image analysis.
+- `GROQ_API_KEY` for audio transcription.
+- `GEMINI_API_KEY` for image analysis and medical guidance.
 - `DEEPGRAM_API_KEY` for generating the doctor voice response.
 
 Do not commit real API keys to version control.
@@ -231,8 +228,8 @@ Open that URL in your browser.
 ## How to Use
 
 1. Record or upload a patient voice description.
-2. Upload a skin image. The current Groq implementation requires an image.
-3. Optionally upload a skin video. The current Groq implementation does not process video directly and uses the image as the visual reference.
+2. Upload a skin image. The current Gemini implementation requires an image.
+3. Optionally upload a skin video. The current implementation uses the image as the visual reference and does not process video directly.
 4. Click `Analyze Concern`.
 5. Review the transcript, doctor guidance, and generated audio response.
 
@@ -303,9 +300,9 @@ deactivate
 The main dependencies are listed in `pyproject.toml`:
 
 - `gradio` for the web app.
-- `groq` for Whisper transcription and the vision/chat model.
+- `groq` for Whisper transcription.
+- Gemini is called through its HTTP API for image analysis and guidance.
 - `deepgram-sdk` for text-to-speech.
-- `anthropic` for the alternate MiniMax-compatible implementation.
 - `python-dotenv` for loading `.env` values.
 - `pydub`, `pyaudio`, `sounddevice`, and `speechrecognition` for audio recording and conversion.
 - `pillow` for image resizing and encoding before sending to Groq.
@@ -315,9 +312,8 @@ Because this project includes `uv.lock`, prefer `uv sync` over `pip install -r r
 
 ## Development Notes
 
-- `main.py` currently imports `brain_of_the_doctor` from `brain_of_the_doctor_groq.py`.
-- `brain_of_the_doctor_groq.py` requires an image input. If only a video is uploaded, the app validation passes, but Groq vision will raise an error because no image was provided.
-- `brain_of_the_doctor.py` contains an alternate MiniMax/Anthropic-compatible path that can encode either image or video, but it is not the active import in `main.py`.
+- `main.py` currently imports `brain_of_the_doctor` from `brain_of_the_doctor.py`.
+- `brain_of_the_doctor.py` uses `gemini-3.5-flash-lite` by default and requires an image input. If only a video is uploaded, the app validation passes but the Gemini call will request an image.
 - Generated audio is written to `doctor_response.mp3` by default.
 - Gradio launches with `debug=True` in `main.py`.
 
@@ -367,9 +363,9 @@ uv run python main.py
 
 Check that `DEEPGRAM_API_KEY` is valid and that the selected `DEEPGRAM_TTS_MODEL` is available for your account.
 
-### Groq image analysis fails
+### Gemini image analysis fails
 
-Check that `GROQ_API_KEY` is valid and that `GROQ_MODEL` supports image input. The default implementation converts the uploaded image to JPEG, resizes it to fit within `1024x1024`, and sends it as a base64 data URL.
+Check that `GEMINI_API_KEY` is valid and that `GEMINI_MODEL` supports image input. The default implementation sends the uploaded image as base64-encoded inline data.
 
 ## Security
 

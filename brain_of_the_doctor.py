@@ -1,10 +1,12 @@
-# Step1: Install and import dependencies
-import anthropic
-from dotenv import load_dotenv
-import os
 import base64
+import json
 import mimetypes
-# Step2: Create API keys & Client
+import os
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from dotenv import load_dotenv
+
 
 load_dotenv()
 
@@ -20,142 +22,60 @@ def get_media_type(filepath, fallback):
 
 
 def brain_of_the_doctor(patient_text, image_filepath=None, video_filepath=None):
+    gemini_api_key = os.environ.get("GEMINI_API_KEY")
+    if not gemini_api_key:
+        raise ValueError("Missing GEMINI_API_KEY in .env or environment")
 
-    minimax_api_key = os.environ.get("MINIMAX_API_KEY")
+    if not image_filepath:
+        raise ValueError("Please upload a skin image before analysis.")
 
     prompt = (
-    "You are a confident, natural doctor specializing in skin care. Speak with the reassurance, clarity, and authority of a real doctor. "
-    "Limit your entire response to two or three sentences maximum. "
-    "If the patient has not provided a video and only an image, your absolute priority is to ask them to provide a video first because mention that you need more details and you need a video showing the problem. "
-    "Do not use any special characters, symbols, asterisks, or markdown formatting in your response because it will be converted directly to audio.\n\n"
-    f"Patient text: {patient_text}"
-)
-
-    if video_filepath:
-        media_content = {
-            "type": "video",
-            "source": {
-                "type": "base64",
-                "media_type": get_media_type(video_filepath, "video/mp4"),
-                "data": encode_file(video_filepath),
-            },
-        }
-    else:
-        media_content = {
-            "type": "image",
-            "source": {
-                "type": "base64",
-                "media_type": get_media_type(image_filepath, "image/png"),
-                "data": encode_file(image_filepath),
-            },
-        }
-
-    client = anthropic.Anthropic(
-        api_key=minimax_api_key,
-        base_url=os.environ.get("MINIMAX_BASE_URL", "https://api.minimax.io/anthropic"),
+        "You are a careful skin care assistant. Provide general informational guidance, not a diagnosis. "
+        "Reply in two or three concise sentences. Do not use markdown, symbols, or asterisks because the response will be converted directly to audio.\n\n"
+        f"Patient text: {patient_text}"
     )
-    response = client.messages.create(
-        model=os.environ.get("MINIMAX_MODEL", "MiniMax-M3"),
-        max_tokens=1000,
-        messages=[
+    payload = {
+        "contents": [
             {
                 "role": "user",
-                "content": [media_content, {"type": "text", "text": prompt}],
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inline_data": {
+                            "mime_type": get_media_type(image_filepath, "image/png"),
+                            "data": encode_file(image_filepath),
+                        }
+                    },
+                ],
             }
         ],
+        "generationConfig": {
+            "maxOutputTokens": 500,
+            "temperature": 0.2,
+        },
+    }
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    request = Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-goog-api-key": gemini_api_key,
+            "Content-Type": "application/json",
+        },
     )
 
-    doctors_response_in_text = response.content[0].text
+    try:
+        with urlopen(request, timeout=90) as response:
+            result = json.loads(response.read())
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Gemini request failed ({error.code}): {detail}") from error
+    except URLError as error:
+        raise RuntimeError(f"Could not reach Gemini: {error.reason}") from error
 
-    return doctors_response_in_text
-
-
-"""api_key=os.environ.get("MINIMAX_API_KEY")
-base_url="https://api.minimax.io/anthropic"
-
-client = anthropic.Anthropic(api_key=api_key, base_url=base_url)
-
-# Step3: Create message
-
-messages = [
-    {
-        "role": "user",
-        "content": [
-            {
-                "type": "text",
-                "text": "Hello, what can you help me with?",
-            }
-        ],
-    }
-]
-
-
-# Image messages 
-folder = os.path.dirname(__file__)
-image_path = os.path.join(folder, "sample-image.png")
-
-
-with open(image_path, "rb") as file:
-        image_data = base64.b64encode(file.read()).decode("utf-8")
-image_messages = [
-    {
-        "role": "user",
-        "content": [
-            {
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": "image/png",
-                    "data": image_data,
-                },
-            },
-            {
-                "type": "text",
-                "text": "What do you see in this image?",
-            },
-        ],
-    }
-]
-
-# Video Messages
-
-video_path = os.path.join(folder, "test-video.mp4")
-with open(video_path, "rb") as file:
-    video_data = base64.b64encode(file.read()).decode("utf-8")
-
-video_messages = [
-    {
-        "role": "user",
-        "content": [
-            {
-                "type": "video",
-                "source": {
-                    "type": "base64",
-                    "media_type": "video/mp4",
-                    "data": video_data,
-                },
-            },
-            {
-                "type": "text",
-                "text": "What is happening in this video?",
-            },
-        ],
-    }
-]
-
-
-# Step4: Send Message
-
-response = client.messages.create(
-    model="MiniMax-M3",
-    max_tokens=1000,
-    messages=video_messages,
-)
-
-
-
-# Step5: Print Response
-
-print(response.content[0].text)"""
-
-
+    try:
+        parts = result["candidates"][0]["content"]["parts"]
+        text_parts = [part["text"] for part in parts if part.get("text")]
+        return " ".join(text_parts)
+    except (KeyError, IndexError, TypeError) as error:
+        raise RuntimeError(f"Unexpected Gemini response: {result}") from error
